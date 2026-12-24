@@ -113,21 +113,27 @@ public class MainActivity extends Activity {
             }
         });
 
-        String startUrl = getServerUrl();
-        Uri incoming = getIntent() != null ? getIntent().getData() : null;
-        if (incoming != null && incoming.toString().startsWith("http")) {
-            startUrl = incoming.toString();
-        }
-        webView.loadUrl(startUrl);
+        webView.loadUrl(resolveCanonicalStartUrl(getIntent()));
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        Uri incoming = intent != null ? intent.getData() : null;
-        if (incoming != null && incoming.toString().startsWith("http") && webView != null) {
-            webView.loadUrl(incoming.toString());
+        if (webView != null) {
+            webView.loadUrl(resolveCanonicalStartUrl(intent));
         }
+    }
+
+    private String resolveCanonicalStartUrl(Intent intent) {
+        String base = getServerUrl().replaceAll("/+$", "");
+        Uri incoming = intent != null ? intent.getData() : null;
+        if (incoming != null) {
+            String roomId = incoming.getQueryParameter("room");
+            if (roomId != null && roomId.matches("^[A-Za-z0-9_-]{2,40}$")) {
+                return base + "/?room=" + Uri.encode(roomId);
+            }
+        }
+        return base;
     }
 
     private String getServerUrl() {
@@ -205,11 +211,38 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void savePng(String filename, String dataUrl) {
+            // Security: verify caller is trusted NightDesk origin and validate PNG format & size (< 2 MB)
+            final String[] currentUrl = {null};
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            runOnUiThread(() -> {
+                currentUrl[0] = webView != null ? webView.getUrl() : null;
+                latch.countDown();
+            });
+            try { latch.await(1, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+
+            String trustedHost = Uri.parse(getServerUrl()).getHost();
+            String actualHost = currentUrl[0] != null ? Uri.parse(currentUrl[0]).getHost() : null;
+            if (trustedHost == null || !trustedHost.equals(actualHost)) {
+                runOnUiThread(() -> Toast.makeText(ctx, "仅允许受信任页面保存画作", Toast.LENGTH_SHORT).show());
+                return;
+            }
+            if (dataUrl == null || !dataUrl.startsWith("data:image/png;base64,") || dataUrl.length() > 3_000_000) {
+                runOnUiThread(() -> Toast.makeText(ctx, "图片格式或大小不符合要求", Toast.LENGTH_SHORT).show());
+                return;
+            }
             try {
-                int comma = dataUrl.indexOf(',');
-                String b64 = comma >= 0 ? dataUrl.substring(comma + 1) : dataUrl;
+                String b64 = dataUrl.substring("data:image/png;base64,".length());
                 byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
-                String safeName = (filename == null || filename.isEmpty()) ? "nightdesk-pixel.png" : filename;
+                // Verify PNG magic signature: 89 50 4E 47 0D 0A 1A 0A
+                if (bytes.length < 24 || bytes.length > 2_000_000
+                        || (bytes[0] & 0xFF) != 0x89 || bytes[1] != 0x50 || bytes[2] != 0x4E || bytes[3] != 0x47) {
+                    runOnUiThread(() -> Toast.makeText(ctx, "无效的 PNG 文件", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                String safeName = (filename == null || filename.isEmpty())
+                        ? "nightdesk-pixel.png"
+                        : filename.replaceAll("[^A-Za-z0-9_\\u4e00-\\u9fa5.-]", "_");
+                if (!safeName.endsWith(".png")) safeName += ".png";
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     ContentValues values = new ContentValues();

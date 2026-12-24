@@ -10,12 +10,17 @@ DEFAULT_URL = "http://43.142.30.211:8080"
 class DesktopBridge:
     def save_png(self, filename: str, data_url: str) -> str:
         try:
-            comma = data_url.find(",")
-            b64 = data_url[comma + 1 :] if comma >= 0 else data_url
+            if not data_url or not data_url.startswith("data:image/png;base64,") or len(data_url) > 3_000_000:
+                return "ERR:invalid_png"
+            b64 = data_url[len("data:image/png;base64,") :]
             raw = base64.b64decode(b64)
+            if len(raw) < 24 or len(raw) > 2_000_000 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+                return "ERR:invalid_png_signature"
             pictures = Path.home() / "Pictures" / "NightDesk"
             pictures.mkdir(parents=True, exist_ok=True)
             safe_name = os.path.basename(filename or "nightdesk-pixel.png")
+            if not safe_name.endswith(".png"):
+                safe_name += ".png"
             out_path = pictures / safe_name
             out_path.write_bytes(raw)
             return str(out_path)

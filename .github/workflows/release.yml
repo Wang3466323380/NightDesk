@@ -43,7 +43,7 @@ jobs:
       - name: Stage Android APK
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v1.0.0"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v1.1.0"; fi
           mkdir -p dist-artifacts
           cp android/app/build/outputs/apk/release/app-release.apk "dist-artifacts/NightDesk-${TAG}-android.apk"
           ls -lh dist-artifacts/
@@ -74,7 +74,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
-          if (-not ($tag -like "v*")) { $tag = "v1.0.0" }
+          if (-not ($tag -like "v*")) { $tag = "v1.1.0" }
           $exeName = "NightDesk-$tag-windows"
           pyinstaller `
             --noconfirm `
@@ -114,7 +114,7 @@ jobs:
         id: meta
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v1.0.0"; fi
+          if [[ "$TAG" != v* ]]; then TAG="v1.1.0"; fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           ls -lh release-files/
 
@@ -124,22 +124,21 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "🌙 夜航自习室 NightDesk ${{ steps.meta.outputs.tag }}"
           body: |
-            ## 🌙 夜航自习室 · NightDesk ${{ steps.meta.outputs.tag }}
+            ## 🌙 夜航自习室 · NightDesk ${{ steps.meta.outputs.tag }}（今晚一起亮灯）
 
-            全端数据 **100% 互通实时同步**（网页 / 安卓手机 / Windows 电脑共用同一个账号、同一间自习室、同一块像素画墙与排行榜），且后续网页端升级功能后，客户端打开自动同步最新界面，无需反复重装！
+            ### ✨ 本版核心升级
+            * **🏢 宿舍亮灯计划**：每间房新增像素宿舍楼，不同同学完成 25 分钟以上正式专注各点亮 1 扇窗，2 人召唤小猫，4 人解锁星空夜景
+            * **📱 手机首屏重构 + 本机静音**：手机首屏直接开始专注；本机静音与全房电台彻底分离；专注期间自动静默弹幕和礼物并结束汇总
+            * **🎨 触控像素墙升级**：默认浏览平移防误触、支持双指缩放/双击复位/长按查画师、新增房间协作保护模式
+            * **🔄 断网可找回、只结算一次**：服务端持久化专注轮次（`focus_runs`），锁屏/断网恢复后自动补交且不重复发奖
+            * **🛡️ 防刷限流与安全加固**：同宿舍共享 IP 友好限流 + 站长邀请码、HttpOnly Cookie + 短期 WS 票据、客户端原生桥校验与深链净化
 
             ---
 
             ### 📦 客户端下载（点击下方 Assets）
             * **📱 安卓手机端 (`NightDesk-${{ steps.meta.outputs.tag }}-android.apk`)**
-              * 极轻原生 WebView 客户端，独立桌面图标、全屏沉浸运行，告别浏览器地址栏
-              * 支持应用内 **「🚪 链接进房」** 直接粘贴好友邀请链接/房号直达房间（含密码房/隐藏房），也支持系统直接唤起 App 打开邀请链接
-              * 支持自动记住登录状态、Lo-Fi 同步听歌、保存像素画作直接写入手机相册 `Pictures/NightDesk`
             * **💻 Windows 桌面端 (`NightDesk-${{ steps.meta.outputs.tag }}-windows.exe`)**
-              * 免安装单文件绿色 `.exe`，双击即开（基于 Windows 10/11 自带 Edge WebView2 内核）
-              * 支持应用内 **「🚪 链接进房」** 直接粘贴邀请链接直达，自动保存登录状态到本机
-            * **🍎 苹果 iPhone / iPad**
-              * 用 Safari 打开网页后，点底部「分享」→「添加到主屏幕」，即可生成全屏独立桌面图标使用
+            * **🍎 苹果 iPhone / iPad**：Safari 打开网页 → 分享 → 添加到主屏幕
           files: |
             release-files/*.apk
             release-files/*.exe

@@ -1,22 +1,42 @@
-// Interactive Collaborative Pixel Canvas with Exclusive Per-User Brush Color & Owner-Only Erase
+// Unified Pointer Events Collaborative Pixel Canvas
+// Supports Browse (pan/pinch-zoom/double-tap reset/long-press inspect) vs Brush/Erase modes,
+// same-cell dedup, send queue throttling, exclusive brush color, and owner-only erase.
 
 class PixelBoard {
-  constructor(canvasEl, onPlaceCallback) {
+  constructor(canvasEl, wrapEl, onPlaceCallback) {
     this.canvas = canvasEl;
+    this.wrap = wrapEl;
     this.ctx = canvasEl.getContext("2d");
     this.onPlace = onPlaceCallback;
+
     this.w = 64;
     this.h = 40;
     this.cellSize = 14;
     this.showGrid = true;
-    this.tool = "brush"; // brush | erase
+    this.tool = "browse"; // Default browse mode prevents accidental drawing on mobile!
     this.selectedColor = "#F5B759";
     this.currentUserId = null;
+    this.protectMode = false;
+
     this.pixels = new Map(); // "x,y" -> {x, y, color, user_id, nickname, updated_at}
     this.hoverCell = null;
+    this.flashCells = new Map();
+
+    // Pan & pinch-zoom state
+    this.pointers = new Map();
     this.isDrawing = false;
     this.lastDrawnKey = "";
-    this.flashCells = new Map();
+    this.panStart = null;
+    this.pinchStartDist = null;
+    this.pinchStartCell = 14;
+    this.longPressTimer = null;
+    this.lastTapTs = 0;
+
+    // Smooth rate-limited queue (dedupes rapid drags)
+    this.pendingQueue = [];
+    this.queuedKeys = new Set();
+    this.queueTimer = null;
+    this.blockedUntilTs = 0;
 
     this._bindEvents();
   }
@@ -26,24 +46,38 @@ class PixelBoard {
     if (brushColor) this.selectedColor = brushColor;
   }
 
-  init({ width, height, pixels }) {
+  setTool(tool) {
+    this.tool = tool;
+    this.canvas.style.cursor = tool === "browse" ? "grab" : "crosshair";
+    this.canvas.style.touchAction = tool === "browse" ? "none" : "none";
+    this.render();
+  }
+
+  init({ width, height, pixels, protect_mode }) {
     this.w = width || 64;
     this.h = height || 40;
+    this.protectMode = Boolean(protect_mode);
     this.pixels.clear();
     (pixels || []).forEach((p) => {
       if (p.color) this.pixels.set(`${p.x},${p.y}`, p);
     });
+    this.fitToContainer();
+    this.render();
+  }
+
+  fitToContainer() {
+    if (!this.wrap) return;
+    const availW = Math.max(240, this.wrap.clientWidth - 20);
+    const ideal = Math.floor(availW / this.w);
+    this.cellSize = Math.max(8, Math.min(18, ideal || 12));
     this._resizeCanvas();
     this.render();
   }
 
   applyPixel(p) {
     const key = `${p.x},${p.y}`;
-    if (!p.color) {
-      this.pixels.delete(key);
-    } else {
-      this.pixels.set(key, p);
-    }
+    if (!p.color) this.pixels.delete(key);
+    else this.pixels.set(key, p);
     this.flashCells.set(key, performance.now());
     this.render();
     setTimeout(() => {
@@ -52,8 +86,12 @@ class PixelBoard {
     }, 320);
   }
 
+  pauseQueue(retryAfterSec) {
+    this.blockedUntilTs = Date.now() + Math.max(150, retryAfterSec * 1000);
+  }
+
   setZoom(delta) {
-    this.cellSize = Math.max(8, Math.min(26, this.cellSize + delta));
+    this.cellSize = Math.max(7, Math.min(28, this.cellSize + delta));
     this._resizeCanvas();
     this.render();
   }
@@ -69,10 +107,9 @@ class PixelBoard {
     this.canvas.height = this.h * this.cellSize;
   }
 
-  _getCellFromEvent(e) {
+  _getCellFromPoint(clientX, clientY) {
     const rect = this.canvas.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    if (!rect.width || !rect.height) return null;
     const scaleX = this.canvas.width / rect.width;
     const scaleY = this.canvas.height / rect.height;
     const x = Math.floor(((clientX - rect.left) * scaleX) / this.cellSize);
@@ -81,79 +118,188 @@ class PixelBoard {
     return { x, y };
   }
 
+  _enqueuePlace(x, y, color) {
+    const key = `${x},${y}:${color}`;
+    if (this.queuedKeys.has(key)) return;
+    this.queuedKeys.add(key);
+    this.pendingQueue.push({ x, y, color, key });
+    this._pumpQueue();
+  }
+
+  _pumpQueue() {
+    if (this.queueTimer) return;
+    const step = () => {
+      if (!this.pendingQueue.length) {
+        this.queueTimer = null;
+        return;
+      }
+      const now = Date.now();
+      if (now < this.blockedUntilTs) {
+        this.queueTimer = setTimeout(step, Math.min(400, this.blockedUntilTs - now));
+        return;
+      }
+      const item = this.pendingQueue.shift();
+      this.queuedKeys.delete(item.key);
+      if (this.onPlace) this.onPlace(item.x, item.y, item.color);
+      this.queueTimer = setTimeout(step, 55); // ~18 px/sec smooth streaming
+    };
+    step();
+  }
+
   _interactAt(cell, isDrag = false) {
     if (!cell) return;
     const key = `${cell.x},${cell.y}`;
     if (key === this.lastDrawnKey) return;
     this.lastDrawnKey = key;
 
+    const existing = this.pixels.get(key);
     if (this.tool === "erase") {
-      const existing = this.pixels.get(key);
       if (!existing) return;
       if (this.currentUserId && existing.user_id !== this.currentUserId) {
-        if (!isDrag && this.onBlockedErase) {
-          this.onBlockedErase(existing);
-        }
+        if (!isDrag && this.onBlockedErase) this.onBlockedErase(existing);
         return;
       }
-      if (this.onPlace) this.onPlace(cell.x, cell.y, "erase");
+      this._enqueuePlace(cell.x, cell.y, "erase");
       return;
     }
 
-    if (this.onPlace) this.onPlace(cell.x, cell.y, this.selectedColor);
+    // Skip local redundant repaint of own same-color pixel
+    if (
+      existing &&
+      this.currentUserId &&
+      existing.user_id === this.currentUserId &&
+      (existing.color || "").toUpperCase() === (this.selectedColor || "").toUpperCase()
+    ) {
+      return;
+    }
+
+    this._enqueuePlace(cell.x, cell.y, this.selectedColor);
+  }
+
+  _clearLongPress() {
+    if (this.longPressTimer) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
   }
 
   _bindEvents() {
-    this.canvas.addEventListener("mousedown", (e) => {
-      if (e.button !== 0) return;
-      this.isDrawing = true;
-      this.lastDrawnKey = "";
-      this._interactAt(this._getCellFromEvent(e), false);
+    this.canvas.style.touchAction = "none";
+    this.canvas.style.cursor = "grab";
+
+    this.canvas.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      this.canvas.setPointerCapture(e.pointerId);
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      // Pinch zoom start with 2 fingers
+      if (this.pointers.size === 2) {
+        this._clearLongPress();
+        this.isDrawing = false;
+        const pts = Array.from(this.pointers.values());
+        this.pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        this.pinchStartCell = this.cellSize;
+        return;
+      }
+
+      const cell = this._getCellFromPoint(e.clientX, e.clientY);
+      this.hoverCell = cell;
+
+      // Double-tap reset in browse mode
+      const now = Date.now();
+      if (this.tool === "browse" && now - this.lastTapTs < 280) {
+        this.lastTapTs = 0;
+        this.fitToContainer();
+        return;
+      }
+      this.lastTapTs = now;
+
+      // Long-press inspect author & coordinates
+      this._clearLongPress();
+      this.longPressTimer = setTimeout(() => {
+        if (cell && this.onHoverChange) {
+          const meta = this.pixels.get(`${cell.x},${cell.y}`) || null;
+          this.onHoverChange(cell, meta, true);
+        }
+      }, 450);
+
+      if (this.tool === "browse") {
+        this.canvas.style.cursor = "grabbing";
+        this.panStart = {
+          x: e.clientX,
+          y: e.clientY,
+          sl: this.wrap ? this.wrap.scrollLeft : 0,
+          st: this.wrap ? this.wrap.scrollTop : 0,
+        };
+      } else {
+        this.isDrawing = true;
+        this.lastDrawnKey = "";
+        this._interactAt(cell, false);
+      }
+      this.render();
     });
 
-    window.addEventListener("mouseup", () => {
-      this.isDrawing = false;
-      this.lastDrawnKey = "";
-    });
+    this.canvas.addEventListener("pointermove", (e) => {
+      if (this.pointers.has(e.pointerId)) {
+        this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
 
-    this.canvas.addEventListener("mousemove", (e) => {
-      const cell = this._getCellFromEvent(e);
+      if (this.pointers.size === 2 && this.pinchStartDist) {
+        const pts = Array.from(this.pointers.values());
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        const ratio = dist / Math.max(10, this.pinchStartDist);
+        const targetCell = Math.max(7, Math.min(28, Math.round(this.pinchStartCell * ratio)));
+        if (targetCell !== this.cellSize) {
+          this.cellSize = targetCell;
+          this._resizeCanvas();
+          this.render();
+        }
+        return;
+      }
+
+      const cell = this._getCellFromPoint(e.clientX, e.clientY);
       this.hoverCell = cell;
       if (this.onHoverChange) {
         const meta = cell ? this.pixels.get(`${cell.x},${cell.y}`) : null;
-        this.onHoverChange(cell, meta);
+        this.onHoverChange(cell, meta, false);
       }
+
+      if (this.tool === "browse" && this.panStart && this.wrap) {
+        const dx = e.clientX - this.panStart.x;
+        const dy = e.clientY - this.panStart.y;
+        if (Math.hypot(dx, dy) > 6) this._clearLongPress();
+        this.wrap.scrollLeft = this.panStart.sl - dx;
+        this.wrap.scrollTop = this.panStart.st - dy;
+        return;
+      }
+
       if (this.isDrawing && cell) {
+        this._clearLongPress();
         this._interactAt(cell, true);
       }
       this.render();
     });
 
-    this.canvas.addEventListener("mouseleave", () => {
-      this.hoverCell = null;
-      if (this.onHoverChange) this.onHoverChange(null, null);
-      this.render();
-    });
+    const endPointer = (e) => {
+      this._clearLongPress();
+      this.pointers.delete(e.pointerId);
+      if (this.pointers.size < 2) this.pinchStartDist = null;
+      if (this.pointers.size === 0) {
+        this.isDrawing = false;
+        this.lastDrawnKey = "";
+        this.panStart = null;
+        if (this.tool === "browse") this.canvas.style.cursor = "grab";
+      }
+    };
 
-    this.canvas.addEventListener("touchstart", (e) => {
-      e.preventDefault();
-      this.isDrawing = true;
-      this.lastDrawnKey = "";
-      const cell = this._getCellFromEvent(e);
-      this.hoverCell = cell;
-      this._interactAt(cell, false);
-    }, { passive: false });
-
-    this.canvas.addEventListener("touchmove", (e) => {
-      e.preventDefault();
-      const cell = this._getCellFromEvent(e);
-      this.hoverCell = cell;
-      if (this.isDrawing && cell) this._interactAt(cell, true);
-    }, { passive: false });
-
-    this.canvas.addEventListener("touchend", () => {
-      this.isDrawing = false;
-      this.lastDrawnKey = "";
+    this.canvas.addEventListener("pointerup", endPointer);
+    this.canvas.addEventListener("pointercancel", endPointer);
+    this.canvas.addEventListener("pointerleave", () => {
+      if (!this.isDrawing) {
+        this.hoverCell = null;
+        if (this.onHoverChange) this.onHoverChange(null, null, false);
+        this.render();
+      }
     });
   }
 
@@ -171,7 +317,7 @@ class PixelBoard {
       ctx.fillRect(p.x * cs, p.y * cs, cs, cs);
     }
 
-    if (this.showGrid && cs >= 10) {
+    if (this.showGrid && cs >= 9) {
       ctx.strokeStyle = "rgba(148, 163, 184, 0.11)";
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -193,7 +339,7 @@ class PixelBoard {
       ctx.strokeRect(fx * cs + 1, fy * cs + 1, cs - 2, cs - 2);
     }
 
-    if (this.hoverCell) {
+    if (this.hoverCell && this.tool !== "browse") {
       const { x, y } = this.hoverCell;
       if (this.tool === "erase") {
         const existing = this.pixels.get(`${x},${y}`);

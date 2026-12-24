@@ -1,21 +1,24 @@
-// Built-in Web Audio API Lo-Fi Synth + Ambient Sound Mixer + Synced Custom Audio URL Player
-// Zero external dependency, works offline/on any network, never suffers broken hotlinks!
+// Built-in Web Audio API Lo-Fi Synth + Ambient Sound Mixer + Local Mute vs Room Control
+// Zero external dependencies for Lo-Fi channels; opt-in safe HTTPS remote audio with automatic fallback.
 
 class CyberAudioEngine {
   constructor() {
     this.ctx = null;
     this.unlocked = false;
+    this.localMuted = true; // Starts muted until user taps local play/unmute
+    this.allowRemoteAudio = false;
     this.masterGain = null;
     this.musicGain = null;
     this.musicVolume = 0.55;
     this.schedulerTimer = null;
     this.stepIndex = 0;
+    this.clockOffsetSec = 0; // localSec - serverSec
+    this.bestRttMs = Infinity;
+    this.onRemoteError = null;
 
-    // Ambient sound channels
     this.ambientNodes = {};
     this.ambientVolumes = { rain: 0, fire: 0, wave: 0 };
 
-    // Synced room music state
     this.musicState = {
       mode: "synth",
       track_id: "midnight_rhodes",
@@ -25,23 +28,28 @@ class CyberAudioEngine {
       paused_offset: 0,
     };
 
-    // Custom HTMLAudioElement for external MP3/stream URLs
     this.htmlAudio = new Audio();
     this.htmlAudio.crossOrigin = "anonymous";
     this.htmlAudio.loop = true;
     this.htmlAudio.volume = this.musicVolume;
+    this.htmlAudio.onerror = () => {
+      if (this.musicState.mode === "url" && this.allowRemoteAudio && !this.localMuted) {
+        this.htmlAudio.pause();
+        this._startSynth();
+        if (this.onRemoteError) this.onRemoteError("外部音频加载失败，已自动切回内置 Lo-Fi 频道");
+      }
+    };
 
-    // Cozy Lo-Fi chord progressions (MIDI note numbers)
     this.tracks = {
       midnight_rhodes: {
         bpm: 74,
         wave: "triangle",
         cutoff: 1100,
         chords: [
-          [53, 57, 60, 64, 67], // Fmaj9
-          [52, 55, 59, 62, 67], // Em7
-          [50, 53, 57, 60, 64], // Dm9
-          [48, 52, 55, 59, 62], // Cmaj9
+          [53, 57, 60, 64, 67],
+          [52, 55, 59, 62, 67],
+          [50, 53, 57, 60, 64],
+          [48, 52, 55, 59, 62],
         ],
         melody: [72, null, 74, 76, null, 72, 69, null, 71, null, 67, null, 69, 67, 64, null],
       },
@@ -50,10 +58,10 @@ class CyberAudioEngine {
         wave: "sine",
         cutoff: 950,
         chords: [
-          [50, 53, 57, 60, 64], // Dm9
-          [43, 53, 57, 59, 64], // G13
-          [48, 52, 55, 59, 62], // Cmaj9
-          [45, 52, 55, 57, 60], // Am7
+          [50, 53, 57, 60, 64],
+          [43, 53, 57, 59, 64],
+          [48, 52, 55, 59, 62],
+          [45, 52, 55, 57, 60],
         ],
         melody: [69, null, 72, null, 71, 67, null, 64, 67, null, 69, 72, null, 71, null, null],
       },
@@ -62,10 +70,10 @@ class CyberAudioEngine {
         wave: "sine",
         cutoff: 1500,
         chords: [
-          [57, 60, 64, 67], // Am7
-          [53, 57, 60, 64], // Fmaj7
-          [48, 52, 55, 60], // C
-          [55, 59, 62, 67], // G
+          [57, 60, 64, 67],
+          [53, 57, 60, 64],
+          [48, 52, 55, 60],
+          [55, 59, 62, 67],
         ],
         melody: [76, null, 79, null, 81, null, 79, 76, 72, null, 74, null, 76, null, null, null],
       },
@@ -74,10 +82,10 @@ class CyberAudioEngine {
         wave: "sawtooth",
         cutoff: 720,
         chords: [
-          [45, 52, 55, 59, 64], // Am9
-          [41, 48, 52, 55, 60], // Fmaj9
-          [48, 55, 59, 62, 64], // Cmaj9
-          [43, 50, 54, 57, 62], // Gmaj9
+          [45, 52, 55, 59, 64],
+          [41, 48, 52, 55, 60],
+          [48, 55, 59, 62, 64],
+          [43, 50, 54, 57, 62],
         ],
         melody: [64, 67, null, 71, 72, null, 71, 67, 64, null, 62, 64, null, 67, null, null],
       },
@@ -88,7 +96,21 @@ class CyberAudioEngine {
     return 440 * Math.pow(2, (midi - 69) / 12);
   }
 
-  unlock() {
+  updateClockSync(serverTimeSec, rttMs = 0) {
+    if (!serverTimeSec) return;
+    const estLocalAtServer = Date.now() / 1000 - rttMs / 2000;
+    const sample = estLocalAtServer - serverTimeSec;
+    if (rttMs <= this.bestRttMs + 80 || this.bestRttMs === Infinity) {
+      this.bestRttMs = Math.min(this.bestRttMs, rttMs || 60);
+      this.clockOffsetSec = this.clockOffsetSec === 0 ? sample : this.clockOffsetSec * 0.7 + sample * 0.3;
+    }
+  }
+
+  serverNowSec() {
+    return Date.now() / 1000 - this.clockOffsetSec;
+  }
+
+  _ensureContext() {
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AC();
@@ -106,7 +128,24 @@ class CyberAudioEngine {
       this.ctx.resume();
     }
     this.unlocked = true;
+  }
+
+  toggleLocalMute() {
+    this._ensureContext();
+    this.localMuted = !this.localMuted;
     this.applyMusicState();
+    return !this.localMuted;
+  }
+
+  setLocalMuted(muted) {
+    if (!muted) this._ensureContext();
+    this.localMuted = Boolean(muted);
+    if (this.unlocked) this.applyMusicState();
+  }
+
+  setAllowRemoteAudio(allow) {
+    this.allowRemoteAudio = Boolean(allow);
+    if (this.unlocked) this.applyMusicState();
   }
 
   setMusicVolume(v) {
@@ -118,8 +157,8 @@ class CyberAudioEngine {
   }
 
   syncState(music, serverTime) {
+    if (serverTime) this.updateClockSync(serverTime, 60);
     this.musicState = { ...music };
-    this.serverOffset = serverTime ? Date.now() / 1000 - serverTime : 0;
     if (this.unlocked) {
       this.applyMusicState();
     }
@@ -129,29 +168,27 @@ class CyberAudioEngine {
     if (!this.unlocked) return;
     this._stopSynth();
 
-    if (!this.musicState.is_playing) {
+    if (this.localMuted || !this.musicState.is_playing) {
       this.htmlAudio.pause();
       return;
     }
 
-    if (this.musicState.mode === "url" && this.musicState.audio_url) {
+    if (this.musicState.mode === "url" && this.musicState.audio_url && this.allowRemoteAudio) {
       const srcChanged = this.htmlAudio.src !== this.musicState.audio_url;
       if (srcChanged) {
         this.htmlAudio.src = this.musicState.audio_url;
       }
-      const elapsed = Math.max(0, Date.now() / 1000 - (this.serverOffset || 0) - (this.musicState.started_at || 0));
+      const elapsed = Math.max(0, this.serverNowSec() - (this.musicState.started_at || 0));
       const trySeekAndPlay = () => {
         if (this.htmlAudio.duration && isFinite(this.htmlAudio.duration) && this.htmlAudio.duration > 5) {
           const target = elapsed % this.htmlAudio.duration;
-          if (Math.abs(this.htmlAudio.currentTime - target) > 2.5) {
+          if (Math.abs(this.htmlAudio.currentTime - target) > 3.0) {
             try { this.htmlAudio.currentTime = target; } catch (_) {}
           }
         }
         this.htmlAudio.play().catch(() => {});
       };
-      if (srcChanged) {
-        this.htmlAudio.onloadedmetadata = trySeekAndPlay;
-      }
+      if (srcChanged) this.htmlAudio.onloadedmetadata = trySeekAndPlay;
       trySeekAndPlay();
     } else {
       this.htmlAudio.pause();
@@ -161,30 +198,22 @@ class CyberAudioEngine {
 
   _startSynth() {
     const track = this.tracks[this.musicState.track_id] || this.tracks.midnight_rhodes;
-    const stepMs = (60 / track.bpm / 2) * 1000; // eighth note
-    const elapsed = Math.max(0, Date.now() / 1000 - (this.serverOffset || 0) - (this.musicState.started_at || 0));
+    const stepMs = (60 / track.bpm / 2) * 1000;
+    const elapsed = Math.max(0, this.serverNowSec() - (this.musicState.started_at || 0));
     this.stepIndex = Math.floor((elapsed * 1000) / stepMs) % 32;
 
     const tick = () => {
-      if (!this.ctx || !this.musicState.is_playing || this.musicState.mode !== "synth") return;
-      const now = this.ctx.currentTime;
+      if (!this.ctx || this.localMuted || !this.musicState.is_playing) return;
+      const now = this.ctx.currentTime + 0.03;
       const chordIdx = Math.floor(this.stepIndex / 8) % track.chords.length;
       const posInBar = this.stepIndex % 8;
 
-      // Play lush warm chord at start of each bar
       if (posInBar === 0) {
         this._playChord(track.chords[chordIdx], now, (stepMs * 7.6) / 1000, track.wave, track.cutoff);
       }
-      // Subtle soft lofi kick / brush pulse
-      if (posInBar === 0 || posInBar === 5) {
-        this._playSoftKick(now);
-      }
-      if (posInBar === 4) {
-        this._playSoftSnare(now);
-      }
-      // Gentle pentatonic melody notes
-      const melIdx = this.stepIndex % track.melody.length;
-      const note = track.melody[melIdx];
+      if (posInBar === 0 || posInBar === 5) this._playSoftKick(now);
+      if (posInBar === 4) this._playSoftSnare(now);
+      const note = track.melody[this.stepIndex % track.melody.length];
       if (note && (this.stepIndex % 2 === 0 || Math.random() > 0.35)) {
         this._playNote(note, now, (stepMs * 1.9) / 1000, 0.085);
       }
@@ -220,7 +249,7 @@ class CyberAudioEngine {
       const osc = this.ctx.createOscillator();
       osc.type = wave;
       osc.frequency.setValueAtTime(this.midiToFreq(midi), time);
-      osc.detune.setValueAtTime((idx % 2 === 0 ? -4 : 4), time);
+      osc.detune.setValueAtTime(idx % 2 === 0 ? -4 : 4, time);
       osc.connect(filter);
       osc.start(time + idx * 0.018);
       osc.stop(time + duration + 0.08);
@@ -327,9 +356,7 @@ class CyberAudioEngine {
   setAmbient(key, value) {
     const v = Math.max(0, Math.min(1, Number(value)));
     this.ambientVolumes[key] = v;
-    if (!this.unlocked && v > 0) {
-      this.unlock();
-    }
+    if (!this.unlocked && v > 0) this._ensureContext();
     const node = this.ambientNodes[key];
     if (node && this.ctx) {
       node.gain.gain.setTargetAtTime(v * node.scale, this.ctx.currentTime, 0.08);
@@ -337,7 +364,7 @@ class CyberAudioEngine {
   }
 
   playChime() {
-    if (!this.unlocked || !this.ctx) return;
+    if (!this.unlocked || !this.ctx || this.localMuted) return;
     const now = this.ctx.currentTime;
     [72, 76, 79, 84].forEach((m, i) => this._playNote(m, now + i * 0.12, 0.65, 0.14));
   }
