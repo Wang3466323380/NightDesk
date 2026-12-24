@@ -1,0 +1,32 @@
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# SQLite database & runtime files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite3
+
+# Environment & IDE
+.env
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Android & Desktop build outputs
+android/.gradle/
+android/app/build/
+android/build/
+android/app/release.keystore
+desktop/build/
+desktop/dist/
+build/
+dist/
+*.spec
+

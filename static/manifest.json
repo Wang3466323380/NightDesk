@@ -1,0 +1,24 @@
+{
+  "name": "夜航自习室 · NightDesk",
+  "short_name": "夜航自习室",
+  "description": "多人实时赛博自习室 · 同步 Lo-Fi 听歌 · 弹幕互动 · 像素共创画墙",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#070b17",
+  "theme_color": "#070b17",
+  "icons": [
+    {
+      "src": "/static/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

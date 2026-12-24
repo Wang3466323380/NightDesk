@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#070b17" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="夜航自习室" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="icon" type="image/png" href="/static/icon-192.png" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png" />
+  <title>夜航自习室 · NightDesk</title>
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
+</head>
+<body class="theme-night">
+  <div class="starfield"></div>
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- Top Navigation -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">🌙</div>
+      <div>
+        <div class="brand-title">夜航自习室 · NightDesk</div>
+        <div class="brand-sub">赛博自习 · 同步听歌 · 弹幕摸鱼</div>
+      </div>
+    </div>
+
+    <div id="room-pills" class="room-pills"></div>
+
+    <div class="topbar-actions">
+      <a href="https://github.com/Wang3466323380/NightDesk/releases/latest" target="_blank" rel="noopener" class="btn btn-sm" style="text-decoration:none;" title="下载安卓 APK / Windows EXE 客户端">📦 下载客户端</a>
+      <button id="btn-open-admin" class="btn btn-amber btn-sm hidden" title="查看所有房间（含隐藏房间）与用户">🛡️ 房主后台</button>
+      <button id="btn-toggle-danmaku" class="btn btn-sm" title="开关屏幕弹幕">💬 弹幕: 开</button>
+      <div id="user-chip" class="user-chip hidden" title="点击编辑资料 / 退出">
+        <div id="user-chip-avatar"></div>
+        <div>
+          <div id="user-chip-name" style="font-size:13px;font-weight:600;"></div>
+          <div id="user-chip-level" style="font-size:10px;color:var(--accent-amber);"></div>
+        </div>
+      </div>
+      <button id="btn-open-auth" class="btn btn-primary btn-sm">登录 / 注册</button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="app-shell">
+    <section class="main-column">
+      <!-- Study Room Visual Stage -->
+      <div class="study-stage">
+        <div class="stage-header">
+          <div class="stage-title-group">
+            <h2 id="room-title">🌙 深夜卷王房</h2>
+            <p id="room-desc">安静沉浸，和大家一起把今晚的进度条拉满</p>
+          </div>
+          <div class="stage-meta">
+            <button id="btn-invite-friend" class="btn btn-sm btn-primary" title="生成本房间邀请链接">🔗 邀请好友</button>
+            <div id="music-banner" class="music-banner" title="点击开启/同步房间声音">
+              <div id="eq-bars" class="eq-bars paused"><span></span><span></span><span></span></div>
+              <span id="music-banner-text">等待开启声音</span>
+            </div>
+            <div id="live-clock" class="clock-pill">00:00:00</div>
+          </div>
+        </div>
+
+        <!-- Flying Danmaku Layer -->
+        <div id="danmaku-layer" class="danmaku-layer"></div>
+
+        <!-- Stage Mode Switcher (Desks vs Pixel Canvas) -->
+        <div class="stage-tabs">
+          <div class="stage-tab-group">
+            <button id="stage-tab-desks" class="stage-tab-btn active">🪑 自习工位 <span id="online-count-badge">(0)</span></button>
+            <button id="stage-tab-pixels" class="stage-tab-btn">🎨 像素共创墙 <span id="pixel-count-badge">(0)</span></button>
+          </div>
+          <div id="paint-charge-pill" class="paint-charge-pill" title="每完成1分钟专注奖励+10滴颜料，可无冷却连画；无颜料时每2秒也可免费画1格">
+            ⚡ 无冷却颜料：<span id="paint-charge-count">30</span> 滴
+          </div>
+        </div>
+
+        <div class="rule-notice">
+          💡 规则提示：本项目没有设置挂后台就打断专注的设置，全凭大家自觉。
+        </div>
+
+        <!-- Interactive Desk Grid -->
+        <div id="desk-grid" class="desk-grid"></div>
+
+        <!-- Collaborative Pixel Canvas -->
+        <div id="pixel-stage" class="pixel-stage hidden">
+          <div class="pixel-toolbar">
+            <div class="pixel-tools-left">
+              <button id="tool-brush" class="tool-btn active" title="使用你的专属颜色绘画">🖌️ 专属画笔</button>
+              <button id="tool-erase" class="tool-btn" title="仅可擦除你自己画的像素">🧹 擦除我的</button>
+              <button id="btn-zoom-in" class="tool-btn" title="放大画布">🔍+</button>
+              <button id="btn-zoom-out" class="tool-btn" title="缩小画布">🔍-</button>
+              <button id="btn-toggle-grid" class="tool-btn active" title="显示/隐藏网格">▦ 网格</button>
+            </div>
+            <div class="pixel-tools-right">
+              <div id="pixel-inspector" class="pixel-inspector">悬停像素查看坐标与画师</div>
+              <button id="btn-export-png" class="btn btn-sm btn-amber">📸 保存画作</button>
+            </div>
+          </div>
+
+          <div class="pixel-canvas-wrap">
+            <canvas id="pixel-canvas"></canvas>
+          </div>
+
+          <div class="palette-bar">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div class="my-brush-badge">
+                <span id="my-brush-swatch" class="brush-dot-lg"></span>
+                <span>你的专属笔色：<strong id="my-brush-hex">#F5B759</strong></span>
+              </div>
+              <span style="font-size:11px;color:var(--text-muted);">每人颜色独一无二 · 橡皮仅能擦除自己画的格子</span>
+            </div>
+            <div id="room-color-legend" class="color-legend"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Dock: Pomodoro + Synced Audio -->
+      <div class="control-dock">
+        <!-- Pomodoro Panel -->
+        <div class="panel-card">
+          <div class="panel-title">
+            <span>🍅 个人番茄钟</span>
+            <span id="timer-status-label" style="font-size:12px;color:var(--text-muted);">未开始专注</span>
+          </div>
+
+          <div class="timer-row">
+            <div id="timer-display" class="timer-display">25:00</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="btn-timer-start" class="btn btn-mint">▶ 开始专注</button>
+              <button id="btn-timer-stop" class="btn btn-danger hidden">⏹ 结束</button>
+            </div>
+          </div>
+
+          <input id="task-input" class="input" maxlength="28" placeholder="写下此刻任务，如：高数刷题 / 背50个词 / 写代码..." />
+
+          <div class="preset-chips" id="timer-presets">
+            <button class="chip" data-min="1" data-mode="focusing">1分钟体验</button>
+            <button class="chip active" data-min="25" data-mode="focusing">25分钟番茄</button>
+            <button class="chip" data-min="45" data-mode="focusing">45分钟课堂</button>
+            <button class="chip" data-min="60" data-mode="focusing">60分钟深度</button>
+            <button class="chip" data-min="5" data-mode="break">5分钟摸鱼休息</button>
+          </div>
+        </div>
+
+        <!-- Synced Music & Ambient Mixer -->
+        <div class="panel-card">
+          <div class="panel-title">
+            <span>🎧 全房同步听歌 & 白噪音</span>
+            <div style="display:flex;gap:6px;">
+              <button id="btn-music-play" class="btn btn-sm">⏯ 播放/暂停</button>
+              <button id="btn-music-next" class="btn btn-sm">⏭ 切频道</button>
+            </div>
+          </div>
+
+          <div id="audio-unlock-banner" class="audio-unlock-banner">
+            <span>🔇 浏览器默认静音，点一下右侧开启全房同步音乐</span>
+            <button id="btn-unlock-audio" class="btn btn-amber btn-sm">开启声音 🔊</button>
+          </div>
+
+          <div id="preset-tracks" class="track-grid"></div>
+
+          <div class="mixer-sliders">
+            <label class="slider-item">
+              <span>🎵 同步音乐音量</span>
+              <input id="vol-music" type="range" min="0" max="1" step="0.02" value="0.55" />
+            </label>
+            <label class="slider-item">
+              <span>🌧️ 窗外雨声</span>
+              <input id="vol-rain" type="range" min="0" max="1" step="0.02" value="0" />
+            </label>
+            <label class="slider-item">
+              <span>🔥 温暖壁炉</span>
+              <input id="vol-fire" type="range" min="0" max="1" step="0.02" value="0" />
+            </label>
+            <label class="slider-item">
+              <span>🌊 轻柔海浪</span>
+              <input id="vol-wave" type="range" min="0" max="1" step="0.02" value="0" />
+            </label>
+          </div>
+
+          <div class="url-row">
+            <input id="custom-audio-title" class="input" style="max-width:120px;" placeholder="歌名" maxlength="30" />
+            <input id="custom-audio-url" class="input" placeholder="粘贴直链 MP3 URL 全房同步播（可选）" />
+            <button id="btn-play-url" class="btn btn-sm btn-primary">点歌</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Sidebar -->
+    <aside class="sidebar">
+      <div class="tab-bar">
+        <button class="tab-btn active" data-tab="chat">💬 聊天弹幕</button>
+        <button class="tab-btn" data-tab="rank">🏆 卷王榜</button>
+        <button class="tab-btn" data-tab="me">📊 我的足迹</button>
+      </div>
+
+      <!-- Chat Pane -->
+      <div id="pane-chat" class="tab-pane">
+        <div id="chat-list" class="chat-list"></div>
+        <div class="chat-composer">
+          <div class="composer-tools">
+            <label class="danmaku-switch">
+              <input id="chk-send-danmaku" type="checkbox" checked />
+              <span>🚀 屏幕弹幕发射</span>
+            </label>
+            <div class="color-dots" id="danmaku-colors">
+              <div class="color-dot active" data-color="#FFFFFF" style="background:#FFFFFF"></div>
+              <div class="color-dot" data-color="#FDE047" style="background:#FDE047"></div>
+              <div class="color-dot" data-color="#4ADE80" style="background:#4ADE80"></div>
+              <div class="color-dot" data-color="#38BDF8" style="background:#38BDF8"></div>
+              <div class="color-dot" data-color="#F472B6" style="background:#F472B6"></div>
+              <div class="color-dot" data-color="#C084FC" style="background:#C084FC"></div>
+            </div>
+          </div>
+          <div class="composer-row">
+            <input id="chat-input" class="input" maxlength="160" placeholder="发条弹幕或聊两句...（回车发送）" />
+            <button id="btn-send-chat" class="btn btn-primary">发送</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Leaderboard Pane -->
+      <div id="pane-rank" class="tab-pane hidden">
+        <div style="padding:10px 12px 0;display:flex;gap:6px;flex-wrap:wrap;">
+          <button id="btn-lb-today" class="chip active">🔥 今日卷王</button>
+          <button id="btn-lb-all" class="chip">👑 历史总榜</button>
+          <button id="btn-lb-artists" class="chip">🎨 像素大触</button>
+        </div>
+        <div id="lb-list" class="scroll-pane"></div>
+      </div>
+
+      <!-- Personal Stats Pane -->
+      <div id="pane-me" class="tab-pane hidden">
+        <div id="me-pane-content" class="scroll-pane"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Auth Modal -->
+  <div id="auth-modal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3 style="font-size:19px;">🌙 欢迎来到夜航自习室</h3>
+          <p style="font-size:12px;color:var(--text-muted);margin-top:3px;">选个可爱的虚拟形象，入座听歌一起卷！</p>
+        </div>
+      </div>
+
+      <div class="auth-tabs">
+        <button id="tab-login" class="auth-tab active">登录账号</button>
+        <button id="tab-register" class="auth-tab">创建新账号</button>
+      </div>
+
+      <div class="field-group">
+        <label>用户名（2-20位中英文或数字）</label>
+        <input id="auth-username" class="input" placeholder="例如：xiaoMing 或 夜猫子" maxlength="20" />
+      </div>
+
+      <div class="field-group">
+        <label>密码（至少4位）</label>
+        <input id="auth-password" class="input" type="password" placeholder="输入密码" maxlength="64" />
+      </div>
+
+      <div id="register-extra" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="field-group">
+          <label>自习室昵称（可选，默认同用户名）</label>
+          <input id="auth-nickname" class="input" placeholder="别人看到你的名字" maxlength="20" />
+        </div>
+        <div class="field-group">
+          <label>个性签名 / 今日目标</label>
+          <input id="auth-bio" class="input" value="今天也要好好专注！" maxlength="60" />
+        </div>
+        <div class="field-group">
+          <label>选择你的虚拟形象</label>
+          <div id="register-avatar-picker" class="avatar-picker"></div>
+        </div>
+      </div>
+
+      <div id="auth-error" class="error-text"></div>
+      <button id="btn-auth-submit" class="btn btn-primary" style="padding:11px;">进入自习室 →</button>
+    </div>
+  </div>
+
+  <!-- Profile Edit Modal -->
+  <div id="profile-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>✨ 编辑我的自习人设</h3>
+        <button id="btn-close-profile" class="btn btn-sm">✕</button>
+      </div>
+      <div class="field-group">
+        <label>昵称</label>
+        <input id="edit-nickname" class="input" maxlength="20" />
+      </div>
+      <div class="field-group">
+        <label>签名 / 目标</label>
+        <input id="edit-bio" class="input" maxlength="60" />
+      </div>
+      <div class="field-group">
+        <label>更换形象</label>
+        <div id="edit-avatar-picker" class="avatar-picker"></div>
+      </div>
+      <div id="profile-error" class="error-text"></div>
+      <div style="display:flex;justify-content:space-between;gap:10px;">
+        <button id="btn-logout" class="btn btn-danger">退出登录</button>
+        <button id="btn-save-profile" class="btn btn-primary">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create Room Modal -->
+  <div id="room-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>🚪 新建主题自习室</h3>
+        <button id="btn-close-room" class="btn btn-sm">✕</button>
+      </div>
+      <div class="field-group">
+        <label>房间名称</label>
+        <input id="new-room-name" class="input" placeholder="例如：302宿舍通宵房" maxlength="24" />
+      </div>
+      <div class="field-group">
+        <label>房间简介</label>
+        <input id="new-room-desc" class="input" placeholder="一句话介绍房间氛围" maxlength="80" />
+      </div>
+      <div class="field-group">
+        <label>房间氛围配色</label>
+        <select id="new-room-theme" class="select">
+          <option value="night">🌙 深夜蓝（默认静谧）</option>
+          <option value="cafe">☕ 暖灯咖啡馆</option>
+          <option value="neon">🌆 赛博霓虹紫</option>
+        </select>
+      </div>
+      <div class="field-group">
+        <label>房间密码（可选，留空表示所有人可直接进入）</label>
+        <input id="new-room-password" class="input" type="password" placeholder="设置进入密码，例如：302666" maxlength="32" />
+      </div>
+      <label class="checkbox-row">
+        <input id="new-room-hidden" type="checkbox" />
+        <span>👁️ 设为隐藏房间（不在大厅列表显示，仅凭邀请链接进入，房主后台可见）</span>
+      </label>
+      <div id="room-error" class="error-text"></div>
+      <button id="btn-submit-room" class="btn btn-primary">创建并进入</button>
+    </div>
+  </div>
+
+  <!-- Join by Link / Room ID Modal -->
+  <div id="join-link-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:440px;">
+      <div class="modal-header">
+        <h3>🚪 粘贴邀请链接 / 房号直达</h3>
+        <button id="btn-close-join-link" class="btn btn-sm">✕</button>
+      </div>
+      <p style="font-size:12px;color:var(--text-muted);line-height:1.5;">
+        直接粘贴好友发来的<strong>房间链接</strong>、<strong>整段邀请文案</strong>或<strong>房号</strong>，无需打开浏览器即可直达该房间（含隐藏房间）。
+      </p>
+      <div class="field-group">
+        <label>邀请链接 / 邀请文案 / 房间号</label>
+        <input id="join-link-input" class="input" placeholder="例如：http://43.142.30.211:8080/?room=room_xxxx 或 room_xxxx" />
+      </div>
+      <div id="join-link-error" class="error-text"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="btn-paste-join-link" class="btn" style="flex:1;">📋 读取剪贴板</button>
+        <button id="btn-submit-join-link" class="btn btn-primary" style="flex:1.4;">🚀 立即进入房间</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Invite Modal -->
+  <div id="invite-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>🔗 邀请好友加入当前房间</h3>
+        <button id="btn-close-invite" class="btn btn-sm">✕</button>
+      </div>
+      <div id="invite-room-meta" style="font-size:13px;color:var(--text-muted);"></div>
+      <div class="field-group">
+        <label>本房间直达链接（好友可直接在浏览器打开，或粘贴到客户端「🔗 链接进房」）</label>
+        <input id="invite-link-input" class="input" readonly />
+      </div>
+      <div class="field-group">
+        <label>房间短号（也可直接复制发给好友）</label>
+        <input id="invite-roomid-input" class="input" readonly />
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="btn-copy-link" class="btn btn-primary" style="flex:1;">📋 复制直达链接</button>
+        <button id="btn-copy-invite-text" class="btn btn-amber" style="flex:1;">💌 复制邀请文案</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Unlock Password Room Modal -->
+  <div id="unlock-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:380px;">
+      <div class="modal-header">
+        <h3>🔒 该房间需要密码</h3>
+        <button id="btn-close-unlock" class="btn btn-sm">✕</button>
+      </div>
+      <p id="unlock-room-name" style="font-size:13px;color:var(--text-muted);"></p>
+      <div class="field-group">
+        <label>输入房间密码</label>
+        <input id="unlock-password-input" class="input" type="password" placeholder="请输入房间密码" maxlength="32" />
+      </div>
+      <div id="unlock-error" class="error-text"></div>
+      <button id="btn-submit-unlock" class="btn btn-primary">验证并进入房间</button>
+    </div>
+  </div>
+
+  <!-- Admin Dashboard Modal -->
+  <div id="admin-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:680px;">
+      <div class="modal-header">
+        <div>
+          <h3>🛡️ 房主专属后台</h3>
+          <p style="font-size:12px;color:var(--text-muted);margin-top:2px;">仅管理员可见 · 查看全部房间（含隐藏房间）与注册用户</p>
+        </div>
+        <button id="btn-close-admin" class="btn btn-sm">✕</button>
+      </div>
+      <div id="admin-content" style="display:flex;flex-direction:column;gap:14px;"></div>
+    </div>
+  </div>
+
+  <script src="/static/avatars.js?v=7"></script>
+  <script src="/static/audio.js?v=7"></script>
+  <script src="/static/pixelboard.js?v=7"></script>
+  <script src="/static/app.js?v=7"></script>
+</body>
+</html>
